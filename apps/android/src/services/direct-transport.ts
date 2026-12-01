@@ -25,10 +25,15 @@ export interface DirectEndpoint {
   url?: string
 }
 
-/** Local Host credentials; the password also derives the Noise PSK. */
+/**
+ * Local Host credentials. Either the account password or a QR pairing key
+ * authenticates the hello; whichever is present also derives the Noise PSK.
+ */
 export interface DirectCredentials {
   account: string
   password: string
+  /** QR pairing key; takes precedence over `password` when set. */
+  key?: string
 }
 
 type MessageHandler = (data: Uint8Array) => void
@@ -104,7 +109,11 @@ export class DirectTransport implements SecureHandshakeTransport {
           role: 'client',
           deviceId: this.clientDeviceId,
           account: this.credentials.account,
-          password: this.credentials.password,
+          // A paired device proves possession of the pairing key instead of
+          // the account password; the Host picks the branch by this field.
+          ...(this.credentials.key === undefined
+            ? { password: this.credentials.password }
+            : { pairingKey: this.credentials.key }),
           protocols: [PROTOCOL_VERSION],
           capabilities: ['transport.relay'],
         })

@@ -14,6 +14,7 @@ import type { SafeLogger } from './logging.js'
 import { RpcRouter } from './rpc-router.js'
 import { RemoteFileViewerBridge, type FileViewerHostServiceLike } from './file-viewer-bridge.js'
 import { HostDirectServer, type DirectCredentials } from './host-server.js'
+import { PairingService, preferredLanAddress } from './pairing.js'
 import { LocalCredentialStore } from './local-credentials.js'
 import { HarnessRemoteBridge } from './harness-remote-bridge.js'
 import type { PluginRouteDispatcher } from './plugin-route-bridge.js'
@@ -62,6 +63,7 @@ export class HostPluginRuntime {
   private loopbackPorts: readonly number[]
   private identity?: HostIdentity
   private directServer?: HostDirectServer
+  private pairings?: PairingService
   private credentialStore?: LocalCredentialStore
   private harnessVersion?: string
   private closed = false
@@ -190,6 +192,7 @@ export class HostPluginRuntime {
     this.harnessVersion = await this.readHarnessVersion()
     this.credentialStore = new LocalCredentialStore()
     await this.provisionDirectCredentials()
+    this.pairings = new PairingService()
     this.directServer = new HostDirectServer(
       this.config.listen,
       this.identity,
@@ -200,6 +203,7 @@ export class HostPluginRuntime {
       () => this.hostCapabilities(),
       this.harnessVersion,
       () => this.liveDirectCredentials?.(),
+      this.pairings,
     )
     if (this.config.hostControl?.enabled !== false) this.directServer.start()
   }
@@ -237,6 +241,22 @@ export class HostPluginRuntime {
   acceptAuthenticatedPeer(channel: AuthenticatedPeerChannel): Promise<void> {
     this.currentIdentity()
     return this.connections.accept(channel)
+  }
+
+  /**
+   * QR pairing surface for the Host settings panel: the pairing service plus
+   * the address a phone should dial (the bound listener, not the wildcard bind).
+   */
+  directPairing(): { service: PairingService; dial: { host: string; port: number; url?: string } } | undefined {
+    const listen = this.directServer?.listenAddress()
+    if (listen === undefined || this.pairings === undefined) return undefined
+    const bound = listen.host === '0.0.0.0' || listen.host === '::' ? preferredLanAddress() : listen.host
+    return { service: this.pairings, dial: { host: bound ?? '127.0.0.1', port: listen.port } }
+  }
+
+  /** Account the QR code reuses, from the live settings document. */
+  directAccountName(): string | undefined {
+    return this.liveDirectCredentials?.()?.account
   }
 
   hostStatus(): HostRemoteStatus {

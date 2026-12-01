@@ -48,7 +48,7 @@ export class SessionRuntime {
    * `url` carries the reverse-proxy dial URL (`wss://domain/path`) when the
    * Host is public; LAN sessions omit it.
    */
-  pendingDirectConnect: { host: string; port: number; account: string; password: string; url?: string } | undefined
+  pendingDirectConnect: { host: string; port: number; account: string; password: string; url?: string; key?: string } | undefined
   /** Coalesces concurrent "new session" taps into one creation request. */
   createSessionFlight: Promise<boolean> | undefined
 

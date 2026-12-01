@@ -27093,7 +27093,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
   });
   const { prehash } = eddsaOpts;
   const { BASE, Fp: Fp2, Fn: Fn2 } = Point;
-  const randomBytes8 = eddsaOpts.randomBytes || randomBytes2;
+  const randomBytes9 = eddsaOpts.randomBytes || randomBytes2;
   const adjustScalarBytes3 = eddsaOpts.adjustScalarBytes || ((bytes) => bytes);
   const domain2 = eddsaOpts.domain || ((data2, ctx, phflag) => {
     _abool2(phflag, "phflag");
@@ -27175,7 +27175,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
     signature: 2 * _size2,
     seed: _size2
   };
-  function randomSecretKey(seed = randomBytes8(lengths.seed)) {
+  function randomSecretKey(seed = randomBytes9(lengths.seed)) {
     return _abytes2(seed, lengths.seed, "seed");
   }
   function keygen(seed) {
@@ -29605,18 +29605,18 @@ function validateTableBytes(numPoints, fpBytes) {
   if (bytes > TABLE_BYTES_MAX)
     throw new Error("invalid window size: table would need ~" + Math.ceil(bytes / 2 ** 20) + " MiB, max " + TABLE_BYTES_MAX / 2 ** 20 + " MiB");
 }
-function probeRandomBytes(randomBytes8, length) {
-  if (randomBytes8 === void 0)
+function probeRandomBytes(randomBytes9, length) {
+  if (randomBytes9 === void 0)
     return void 0;
-  afunction(randomBytes8, "randomBytes");
+  afunction(randomBytes9, "randomBytes");
   try {
-    const probe = randomBytes8(length);
+    const probe = randomBytes9(length);
     if (!isBytes3(probe) || probe.length !== length)
       return void 0;
   } catch {
     return void 0;
   }
-  return randomBytes8;
+  return randomBytes9;
 }
 function validateMSMPoints2(points, c) {
   aarray(points, "points");
@@ -29709,9 +29709,9 @@ var ScalarMultiplier = class {
   baseCanBeBlinded;
   bits;
   // Parametrized with a given Point class (not individual point)
-  constructor(Point, randomBytes8) {
+  constructor(Point, randomBytes9) {
     validatePointCons(Point);
-    this.randomBytes = probeRandomBytes(randomBytes8, BLIND_BYTES);
+    this.randomBytes = probeRandomBytes(randomBytes9, BLIND_BYTES);
     this.Point = Point;
     this.BASE = Point.BASE;
     this.ZERO = Point.ZERO;
@@ -29982,7 +29982,7 @@ function edwards2(params, extraOpts = {}) {
   if (FpLegendre2(Fp2, CURVE.d) !== -1)
     throw new Error("edwards: CURVE.d must be a non-square in Fp for complete addition formulas");
   validateObject2(opts, {}, { uvRatio: "function", randomBytes: "function" });
-  const randomBytes8 = opts.randomBytes === void 0 ? randomBytes4 : opts.randomBytes;
+  const randomBytes9 = opts.randomBytes === void 0 ? randomBytes4 : opts.randomBytes;
   const MASK = _2n6 << BigInt(Fp2.BYTES * 8) - _1n10;
   function isOdd(n) {
     if (!Fp2.isOdd)
@@ -30243,7 +30243,7 @@ function edwards2(params, extraOpts = {}) {
     }
   }
   const normalize = (points) => normalizeZ2(Point, points);
-  const wnaf = new ScalarMultiplier(Point, randomBytes8);
+  const wnaf = new ScalarMultiplier(Point, randomBytes9);
   if (wnaf.bits >= 6)
     Point.BASE.precompute(6);
   Object.freeze(Point.prototype);
@@ -33463,6 +33463,9 @@ var helloPayloadSchema = external_exports.object({
   accessToken: external_exports.string().min(1).optional(),
   account: external_exports.string().min(1).max(254).optional(),
   password: external_exports.string().min(1).max(4096).optional(),
+  // QR pairing: a one-time-then-per-device key minted by the Host. When present
+  // it replaces the password for both authentication and the Noise PSK.
+  pairingKey: external_exports.string().min(1).max(512).optional(),
   protocols: external_exports.array(external_exports.unknown()).min(1).max(MAX_PROTOCOL_LIST_ENTRIES).pipe(external_exports.array(external_exports.number().int().nonnegative().safe()).refine(uniqueNumbers)),
   capabilities: external_exports.array(external_exports.unknown()).max(MAX_CAPABILITY_ENTRIES).pipe(external_exports.array(external_exports.string().min(1)).refine(uniqueStrings)),
   clientVersion: external_exports.string().optional(),
@@ -34825,7 +34828,7 @@ var PLUGIN_VERSION = "0.6.2";
 var MAX_CONTROL_FRAME_BYTES2 = 65536;
 var MAX_RELAY_FRAME_BYTES2 = 1048576;
 var HostDirectServer = class {
-  constructor(options, identity2, identities, credentials, connections, logger, hostCapabilities = () => [], harnessVersion, liveCredentials) {
+  constructor(options, identity2, identities, credentials, connections, logger, hostCapabilities = () => [], harnessVersion, liveCredentials, pairing) {
     this.options = options;
     this.identity = identity2;
     this.identities = identities;
@@ -34835,6 +34838,7 @@ var HostDirectServer = class {
     this.hostCapabilities = hostCapabilities;
     this.harnessVersion = harnessVersion;
     this.liveCredentials = liveCredentials;
+    this.pairing = pairing;
   }
   server;
   tunnels = /* @__PURE__ */ new Map();
@@ -34926,22 +34930,41 @@ var HostDirectServer = class {
     const p = requireObject(payload);
     const account = typeof p.account === "string" ? p.account : "";
     const password = typeof p.password === "string" ? p.password : "";
+    const pairingKey = typeof p.pairingKey === "string" ? p.pairingKey : "";
     const clientDeviceId = typeof p.deviceId === "string" ? p.deviceId : "";
-    if (account.length === 0 || password.length === 0 || clientDeviceId.length === 0) {
-      this.sendError(ws, "AUTH_REQUIRED", "account, password and deviceId are required");
-      throw new ControlError("AUTH_REQUIRED", "Missing account, password or deviceId.");
+    if (clientDeviceId.length === 0) {
+      this.sendError(ws, "AUTH_REQUIRED", "deviceId is required");
+      throw new ControlError("AUTH_REQUIRED", "Missing deviceId.");
     }
-    let verified = await this.credentials.verify(account, password);
-    if (verified === void 0) {
-      const live = this.liveCredentials?.();
-      if (live !== void 0 && live.account === account && live.password === password) verified = account;
-    }
-    if (verified === void 0) {
-      this.sendError(ws, "AUTH_INVALID", "invalid account or password");
-      throw new ControlError("AUTH_INVALID", "Invalid account or password.");
+    let verified;
+    let secret;
+    if (pairingKey !== "") {
+      const paired = await this.pairing?.authenticate(pairingKey);
+      if (paired === void 0) {
+        this.sendError(ws, "AUTH_INVALID", "invalid or expired pairing key");
+        throw new ControlError("AUTH_INVALID", "Invalid or expired pairing key.");
+      }
+      verified = paired.account;
+      secret = pairingKey;
+    } else {
+      if (account.length === 0 || password.length === 0) {
+        this.sendError(ws, "AUTH_REQUIRED", "account, password and deviceId are required");
+        throw new ControlError("AUTH_REQUIRED", "Missing account, password or deviceId.");
+      }
+      let matched = await this.credentials.verify(account, password);
+      if (matched === void 0) {
+        const live = this.liveCredentials?.();
+        if (live !== void 0 && live.account === account && live.password === password) matched = account;
+      }
+      if (matched === void 0) {
+        this.sendError(ws, "AUTH_INVALID", "invalid account or password");
+        throw new ControlError("AUTH_INVALID", "Invalid account or password.");
+      }
+      verified = matched;
+      secret = password;
     }
     const connectionId = `direct-${randomId()}`;
-    const psk = derivePsk(password, account);
+    const psk = derivePsk(secret, verified);
     const tunnel = { connectionId, account: verified, clientDeviceId, psk };
     this.tunnels.set(ws, tunnel);
     const ack = {
@@ -35103,11 +35126,180 @@ var ControlError = class extends Error {
   }
 };
 
-// src/local-credentials.ts
-import { randomFillSync, scryptSync, timingSafeEqual } from "node:crypto";
-import { mkdir as mkdir2, readFile as readFile3, writeFile as writeFile2, chmod as chmod2, rename as rename2 } from "node:fs/promises";
+// src/pairing.ts
+import { createHash as createHash2, randomBytes as randomBytes7, timingSafeEqual } from "node:crypto";
+import { chmod as chmod2, mkdir as mkdir2, readFile as readFile3, rename as rename2, writeFile as writeFile2 } from "node:fs/promises";
+import { homedir as homedir2, networkInterfaces as osNetworkInterfaces } from "node:os";
 import { join as join4 } from "node:path";
-import { homedir as homedir2 } from "node:os";
+var pairedStoreSchema = external_exports.object({
+  schemaVersion: external_exports.literal(1),
+  devices: external_exports.array(external_exports.object({
+    id: external_exports.string().min(1),
+    name: external_exports.string().max(120),
+    keyHash: external_exports.string().min(1),
+    account: external_exports.string().min(1).max(254),
+    createdAt: external_exports.number().int().nonnegative(),
+    lastSeenAt: external_exports.number().int().nonnegative().optional()
+  }).strict())
+}).strict();
+var DEFAULT_TTL_MS = 10 * 60 * 1e3;
+function hashKey(key) {
+  return createHash2("sha256").update(key, "utf8").digest("base64url");
+}
+function sameHash(a, b) {
+  const left = Buffer.from(a, "base64url");
+  const right = Buffer.from(b, "base64url");
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+var PairingService = class {
+  directory;
+  ttlMs;
+  now;
+  offer;
+  devices;
+  constructor(options = {}) {
+    const env = options.env ?? process.env;
+    const dshHome = env.DSH_HOME || join4(options.homeDirectory ?? homedir2(), ".dsh");
+    this.directory = options.directory ?? join4(dshHome, "remote", "direct");
+    this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+    this.now = options.now ?? Date.now;
+  }
+  /** The currently claimable offer, if it has not expired yet. */
+  pending() {
+    if (this.offer === void 0) return void 0;
+    if (this.offer.expiresAt <= this.now()) {
+      this.offer = void 0;
+      return void 0;
+    }
+    return this.offer;
+  }
+  /**
+   * Mint a fresh offer. Any previous unclaimed offer is replaced, so a QR that
+   * was left on screen stops working the moment a new one is generated.
+   */
+  mint(account, name2 = "Android") {
+    const now = this.now();
+    const offer = {
+      key: randomBytes7(32).toString("base64url"),
+      account,
+      name: name2,
+      createdAt: now,
+      expiresAt: now + this.ttlMs
+    };
+    this.offer = offer;
+    return offer;
+  }
+  /** Drop the pending offer without claiming it. */
+  clear() {
+    this.offer = void 0;
+  }
+  /**
+   * Authenticate a hello that carries a pairing key.
+   *
+   * A key matching the pending offer is claimed (persisted as a device); a key
+   * matching a stored device is accepted and its `lastSeenAt` refreshed.
+   * @returns the paired account on success, `undefined` for an unknown or
+   * expired key — the caller must fail closed.
+   */
+  async authenticate(key) {
+    if (key.length === 0) return void 0;
+    const hash2 = hashKey(key);
+    const devices = await this.load();
+    const known = devices.find((device2) => sameHash(device2.keyHash, hash2));
+    if (known !== void 0) {
+      known.lastSeenAt = this.now();
+      await this.save(devices);
+      return { account: known.account, device: known };
+    }
+    const offer = this.pending();
+    if (offer === void 0) return void 0;
+    if (!sameHash(hashKey(offer.key), hash2)) return void 0;
+    const device = {
+      id: randomBytes7(9).toString("base64url"),
+      name: offer.name,
+      keyHash: hash2,
+      account: offer.account,
+      createdAt: this.now(),
+      lastSeenAt: this.now()
+    };
+    devices.push(device);
+    await this.save(devices);
+    this.offer = void 0;
+    return { account: device.account, device };
+  }
+  async list() {
+    return [...await this.load()];
+  }
+  async revoke(id5) {
+    const devices = await this.load();
+    const next = devices.filter((device) => device.id !== id5);
+    if (next.length === devices.length) return false;
+    await this.save(next);
+    return true;
+  }
+  /** Revoke every paired device. */
+  async revokeAll() {
+    const devices = await this.load();
+    if (devices.length === 0) return 0;
+    await this.save([]);
+    return devices.length;
+  }
+  /** The text a QR code carries. Kept short: the whole string must fit a QR. */
+  payload(offer, dial) {
+    return JSON.stringify({
+      v: 1,
+      kind: "dshremote-pair",
+      host: dial.host,
+      port: dial.port,
+      ...dial.url === void 0 ? {} : { url: dial.url },
+      account: offer.account,
+      key: offer.key
+    });
+  }
+  async load() {
+    if (this.devices !== void 0) return this.devices;
+    const path = join4(this.directory, "paired.json");
+    try {
+      const raw = await readFile3(path, "utf8");
+      this.devices = pairedStoreSchema.parse(JSON.parse(raw)).devices;
+    } catch (error62) {
+      if (error62 instanceof Error && "code" in error62 && error62.code !== "ENOENT") {
+        throw new Error("the paired-device store could not be parsed");
+      }
+      this.devices = [];
+    }
+    return this.devices;
+  }
+  async save(devices) {
+    this.devices = devices;
+    await mkdir2(this.directory, { recursive: true, mode: 448 });
+    await chmod2(this.directory, 448);
+    const path = join4(this.directory, "paired.json");
+    const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile2(tmp, `${JSON.stringify({ schemaVersion: 1, devices }, null, 2)}
+`, { encoding: "utf8", mode: 384 });
+    await chmod2(tmp, 384);
+    await rename2(tmp, path);
+    await chmod2(path, 384);
+  }
+};
+function preferredLanAddress(networkInterfaces = osNetworkInterfaces()) {
+  const candidates = [];
+  for (const addresses of Object.values(networkInterfaces)) {
+    for (const address of addresses ?? []) {
+      if (address.family !== "IPv4" || address.internal) continue;
+      candidates.push(address.address);
+    }
+  }
+  const isPrivate = (ip) => ip.startsWith("10.") || ip.startsWith("192.168.") || /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
+  return candidates.find(isPrivate) ?? candidates[0];
+}
+
+// src/local-credentials.ts
+import { randomFillSync, scryptSync, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { mkdir as mkdir3, readFile as readFile4, writeFile as writeFile3, chmod as chmod3, rename as rename3 } from "node:fs/promises";
+import { join as join5 } from "node:path";
+import { homedir as homedir3 } from "node:os";
 var credentialRecordSchema = external_exports.object({
   account: external_exports.string().min(1).max(254),
   // scrypt$<saltB64>$<hashB64>
@@ -35122,14 +35314,14 @@ var LocalCredentialStore = class {
   cache;
   constructor(options = {}) {
     const env = options.env ?? process.env;
-    const dshHome = env.DSH_HOME || join4(options.homeDirectory ?? homedir2(), ".dsh");
-    this.directory = options.directory ?? join4(dshHome, "remote", "direct");
+    const dshHome = env.DSH_HOME || join5(options.homeDirectory ?? homedir3(), ".dsh");
+    this.directory = options.directory ?? join5(dshHome, "remote", "direct");
   }
   async load() {
     if (this.cache !== void 0) return this.cache;
-    const path = join4(this.directory, "credentials.json");
+    const path = join5(this.directory, "credentials.json");
     try {
-      const raw = await readFile3(path, "utf8");
+      const raw = await readFile4(path, "utf8");
       const parsed = credentialStoreSchema.parse(JSON.parse(raw));
       this.cache = new Map(parsed.accounts.map((a) => [a.account, a.secret]));
     } catch (error62) {
@@ -35142,16 +35334,16 @@ var LocalCredentialStore = class {
   }
   async save(accounts) {
     this.cache = accounts;
-    await mkdir2(this.directory, { recursive: true, mode: 448 });
-    await chmod2(this.directory, 448);
-    const path = join4(this.directory, "credentials.json");
+    await mkdir3(this.directory, { recursive: true, mode: 448 });
+    await chmod3(this.directory, 448);
+    const path = join5(this.directory, "credentials.json");
     const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
     const record7 = { schemaVersion: 1, accounts: [...accounts].map(([account, secret]) => ({ account, secret })) };
-    await writeFile2(tmp, `${JSON.stringify(record7, null, 2)}
+    await writeFile3(tmp, `${JSON.stringify(record7, null, 2)}
 `, { encoding: "utf8", mode: 384 });
-    await chmod2(tmp, 384);
-    await rename2(tmp, path);
-    await chmod2(path, 384);
+    await chmod3(tmp, 384);
+    await rename3(tmp, path);
+    await chmod3(path, 384);
   }
   /** Verify an account/password pair. Returns the account on success, else undefined. */
   async verify(account, password) {
@@ -35163,7 +35355,7 @@ var LocalCredentialStore = class {
     const salt = Buffer.from(saltB64, "base64url");
     const want = Buffer.from(hashB64, "base64url");
     const got = scryptSync(password, salt, 64);
-    if (want.length !== got.length || !timingSafeEqual(want, got)) {
+    if (want.length !== got.length || !timingSafeEqual2(want, got)) {
       await this.load();
       const re = accounts.get(account);
       if (re === void 0) return void 0;
@@ -35172,7 +35364,7 @@ var LocalCredentialStore = class {
       const saltb = Buffer.from(saltB64b, "base64url");
       const wantb = Buffer.from(hashB64b, "base64url");
       const gotb = scryptSync(password, saltb, 64);
-      if (wantb.length !== gotb.length || !timingSafeEqual(wantb, gotb)) return void 0;
+      if (wantb.length !== gotb.length || !timingSafeEqual2(wantb, gotb)) return void 0;
     }
     return account;
   }
@@ -35202,18 +35394,18 @@ var LocalCredentialStore = class {
    * tool). Callers pass the credentials they just provisioned.
    */
   async writeLoginNotes(entries) {
-    await mkdir2(this.directory, { recursive: true, mode: 448 });
-    await chmod2(this.directory, 448);
-    const path = join4(this.directory, "login.txt");
+    await mkdir3(this.directory, { recursive: true, mode: 448 });
+    await chmod3(this.directory, 448);
+    const path = join5(this.directory, "login.txt");
     const body = entries.map((entry) => `account: ${entry.account}
 password: ${entry.password}
 `).join("\n");
     const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile2(tmp, `# ds-harness-remote direct-connect sign-in (Android login page)
+    await writeFile3(tmp, `# ds-harness-remote direct-connect sign-in (Android login page)
 ${body}`, { encoding: "utf8", mode: 384 });
-    await chmod2(tmp, 384);
-    await rename2(tmp, path);
-    await chmod2(path, 384);
+    await chmod3(tmp, 384);
+    await rename3(tmp, path);
+    await chmod3(path, 384);
   }
 };
 var CredentialStoreError = class extends Error {
@@ -35503,19 +35695,19 @@ function isRecord2(value) {
 }
 
 // src/remote-directory-browser.ts
-import { mkdir as mkdir3, readdir as readdir2, stat as stat4 } from "node:fs/promises";
-import { homedir as homedir3, platform } from "node:os";
+import { mkdir as mkdir4, readdir as readdir2, stat as stat4 } from "node:fs/promises";
+import { homedir as homedir4, platform } from "node:os";
 import { basename, dirname as dirname4, isAbsolute as isAbsolute3, parse as parse3, resolve } from "node:path";
 var MAX_ENTRIES = 500;
 async function ensureHostWorkspaceDirectory(path) {
   if (typeof path !== "string" || path.trim() === "" || path.includes("\0") || !isAbsolute3(path) || resolve(path) === parse3(path).root) {
     throw new RpcError("INVALID_MESSAGE", "Workspace path must be an absolute, non-root directory path.");
   }
-  await mkdir3(path, { recursive: true });
+  await mkdir4(path, { recursive: true });
 }
 async function listRemoteDirectory(path, signal) {
   signal?.throwIfAborted();
-  const home = resolve(homedir3());
+  const home = resolve(homedir4());
   const target2 = path === void 0 || path.trim() === "" ? home : resolve(path);
   if (!isAbsolute3(target2)) throw new Error("The remote directory path must be absolute.");
   const rows = await readdir2(target2, { withFileTypes: true });
@@ -36351,8 +36543,8 @@ function serializedBytes(value) {
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { accessSync, constants as constants2, existsSync, readFileSync } from "node:fs";
 import { readdir as readdir3, realpath as realpath2, stat as stat5 } from "node:fs/promises";
-import { homedir as homedir4 } from "node:os";
-import { basename as basename3, isAbsolute as isAbsolute4, join as join5, relative, resolve as resolve2 } from "node:path";
+import { homedir as homedir5 } from "node:os";
+import { basename as basename3, isAbsolute as isAbsolute4, join as join6, relative, resolve as resolve2 } from "node:path";
 
 // ../client-core/dist/remote-gateway.js
 var DIRECT_REMOTE_CALL_BYTES = 2 * 1024 * 1024;
@@ -38919,19 +39111,19 @@ function findImageBlock(value, attachmentId) {
   }
   return void 0;
 }
-function codexBinaryCandidates(configured, hostPlatform = process.platform, userHome = homedir4()) {
+function codexBinaryCandidates(configured, hostPlatform = process.platform, userHome = homedir5()) {
   if (configured !== "codex" || hostPlatform !== "darwin") return [configured];
   const bundledCandidates = [
     "/Applications/ChatGPT.app",
-    join5(userHome, "Applications", "ChatGPT.app")
+    join6(userHome, "Applications", "ChatGPT.app")
   ].flatMap((chatGptApp) => {
-    const codexCli = join5(chatGptApp, "Contents", "Resources", "codex-cli");
+    const codexCli = join6(chatGptApp, "Contents", "Resources", "codex-cli");
     try {
-      const manifest = JSON.parse(readFileSync(join5(codexCli, "codex-package.json"), "utf8"));
+      const manifest = JSON.parse(readFileSync(join6(codexCli, "codex-package.json"), "utf8"));
       if (!isRecord9(manifest) || typeof manifest.entrypoint !== "string" || manifest.entrypoint.length === 0) {
         return [];
       }
-      const candidate = join5(codexCli, manifest.entrypoint);
+      const candidate = join6(codexCli, manifest.entrypoint);
       if (!existsSync(candidate)) return [];
       accessSync(candidate, constants2.X_OK);
       return [candidate];
@@ -38942,7 +39134,7 @@ function codexBinaryCandidates(configured, hostPlatform = process.platform, user
   return [.../* @__PURE__ */ new Set([
     ...bundledCandidates,
     "/Applications/ChatGPT.app/Contents/Resources/codex",
-    join5(userHome, "Applications", "ChatGPT.app", "Contents", "Resources", "codex"),
+    join6(userHome, "Applications", "ChatGPT.app", "Contents", "Resources", "codex"),
     configured
   ])];
 }
@@ -40013,7 +40205,7 @@ var IsolatedAcpClient = class {
 
 // src/workspace-bridge.ts
 import { realpath as realpath3, lstat as lstat2, readdir as readdir4, open as open3, stat as stat6, watch } from "node:fs/promises";
-import { isAbsolute as isAbsolute6, join as join7, relative as relative2, resolve as resolve3 } from "node:path";
+import { isAbsolute as isAbsolute6, join as join8, relative as relative2, resolve as resolve3 } from "node:path";
 
 // src/remote-terminal-controller.ts
 var import_headless = __toESM(require_xterm_headless(), 1);
@@ -40024,7 +40216,7 @@ import { spawn as spawn3 } from "node:child_process";
 import { access } from "node:fs/promises";
 import { constants as constants3 } from "node:fs";
 import { userInfo } from "node:os";
-import { delimiter, isAbsolute as isAbsolute5, join as join6 } from "node:path";
+import { delimiter, isAbsolute as isAbsolute5, join as join7 } from "node:path";
 import { PassThrough } from "node:stream";
 function profile(path) {
   const name2 = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
@@ -40034,7 +40226,7 @@ function profile(path) {
 async function localExecutable(file2, _env, signal) {
   signal?.throwIfAborted();
   const extensions = process.platform === "win32" && !/\.[^\\/]+$/.test(file2) ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";") : [""];
-  const paths = isAbsolute5(file2) ? [file2] : (process.env.PATH ?? "").split(delimiter).filter(Boolean).map((dir) => join6(dir, file2));
+  const paths = isAbsolute5(file2) ? [file2] : (process.env.PATH ?? "").split(delimiter).filter(Boolean).map((dir) => join7(dir, file2));
   for (const path of paths) for (const extension of extensions) {
     try {
       await access(path + extension, process.platform === "win32" ? constants3.F_OK : constants3.X_OK);
@@ -40694,7 +40886,7 @@ var WorkspaceBridge = class {
         const entries = await readdir4(target2, { withFileTypes: true });
         const result = [];
         for (const entry of entries.slice(0, 500)) {
-          const item = join7(target2, entry.name);
+          const item = join8(target2, entry.name);
           const info2 = await lstat2(item);
           if (info2.isSymbolicLink()) continue;
           result.push({ name: entry.name, type: info2.isDirectory() ? "directory" : info2.isFile() ? "file" : "other", ...info2.isFile() ? { size: info2.size } : {} });
@@ -40877,8 +41069,8 @@ var AcpWorkspaceTools = class {
 // src/acp/gateway.ts
 import { randomUUID as randomUUID6 } from "node:crypto";
 import { readdir as readdir5, realpath as realpath6, stat as stat7 } from "node:fs/promises";
-import { homedir as homedir7 } from "node:os";
-import { basename as basename5, isAbsolute as isAbsolute8, join as join11, relative as relative4, resolve as resolve5 } from "node:path";
+import { homedir as homedir8 } from "node:os";
+import { basename as basename5, isAbsolute as isAbsolute8, join as join12, relative as relative4, resolve as resolve5 } from "node:path";
 
 // src/acp/adapters/claude-process.ts
 import { Buffer as Buffer5 } from "node:buffer";
@@ -41205,8 +41397,8 @@ function agySelectionArgs(catalog, modelId, effort) {
 // src/acp/adapters/antigravity/image-store.ts
 import { promises as fs, realpathSync, constants as constants4 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join as join8, basename as basename4 } from "node:path";
-import { createHash as createHash2, randomUUID as randomUUID5 } from "node:crypto";
+import { join as join9, basename as basename4 } from "node:path";
+import { createHash as createHash3, randomUUID as randomUUID5 } from "node:crypto";
 
 // src/acp/image-content.ts
 var AGY_IMAGE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
@@ -41268,9 +41460,9 @@ function acpImageContent(image, attachmentId) {
 var EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
 var IMAGE_NAME = /^[0-9a-f-]{36}\.(png|jpg|webp|gif)$/;
 var TTL = 24 * 60 * 60 * 1e3;
-var AGY_IMAGE_ROOT = join8(realpathSync(tmpdir()), `dsh-remote-agy-images-${process.getuid?.() ?? "user"}`);
+var AGY_IMAGE_ROOT = join9(realpathSync(tmpdir()), `dsh-remote-agy-images-${process.getuid?.() ?? "user"}`);
 var stagingChain = Promise.resolve();
-var sessionFolder = (sessionId) => createHash2("sha256").update(sessionId).digest("hex");
+var sessionFolder = (sessionId) => createHash3("sha256").update(sessionId).digest("hex");
 async function privateDirectory(path) {
   await fs.mkdir(path, { recursive: true, mode: 448 });
   const info = await fs.lstat(path);
@@ -41290,12 +41482,12 @@ async function stageImages(sessionId, images, root) {
   let total = 0;
   for (const entry of await fs.readdir(root)) {
     if (!/^[0-9a-f]{64}$/.test(entry)) continue;
-    const dir = join8(root, entry);
+    const dir = join9(root, entry);
     const info = await fs.lstat(dir);
     if (!info.isDirectory() || info.isSymbolicLink()) continue;
     for (const name2 of await fs.readdir(dir)) {
       if (!IMAGE_NAME.test(name2)) continue;
-      const path = join8(dir, name2);
+      const path = join9(dir, name2);
       const file2 = await fs.lstat(path);
       if (!file2.isFile() || file2.isSymbolicLink()) continue;
       if (Date.now() - file2.mtimeMs > TTL) await fs.unlink(path);
@@ -41304,12 +41496,12 @@ async function stageImages(sessionId, images, root) {
   }
   const parsed = images.map(parseAcpImage);
   if (total + parsed.reduce((sum, image) => sum + imageByteLength(image.data), 0) > 512 * 1024 * 1024) throw new Error("AGY temporary image cache is full.");
-  const directory = join8(root, sessionFolder(sessionId));
+  const directory = join9(root, sessionFolder(sessionId));
   await privateDirectory(directory);
   const paths = [];
   try {
     for (const image of parsed) {
-      const path = join8(directory, `${randomUUID5()}.${EXTENSIONS[image.mimeType]}`);
+      const path = join9(directory, `${randomUUID5()}.${EXTENSIONS[image.mimeType]}`);
       await fs.writeFile(path, Buffer.from(image.data, "base64"), { flag: "wx", mode: 384 });
       paths.push(path);
     }
@@ -41341,10 +41533,10 @@ function agyImageReferences(text) {
 }
 async function readAgyImage(sessionId, path, root = AGY_IMAGE_ROOT) {
   const name2 = basename4(path);
-  if (!IMAGE_NAME.test(name2) || path !== join8(root, sessionFolder(sessionId), name2)) return void 0;
+  if (!IMAGE_NAME.test(name2) || path !== join9(root, sessionFolder(sessionId), name2)) return void 0;
   try {
     await privateDirectory(root);
-    await privateDirectory(join8(root, sessionFolder(sessionId)));
+    await privateDirectory(join9(root, sessionFolder(sessionId)));
     const info = await fs.lstat(path);
     if (!info.isFile() || info.isSymbolicLink() || info.size > 8 * 1024 * 1024 || Date.now() - info.mtimeMs > TTL) return void 0;
     const file2 = await fs.open(path, constants4.O_RDONLY | (constants4.O_NOFOLLOW ?? 0));
@@ -41369,17 +41561,17 @@ import { existsSync as existsSync2 } from "node:fs";
 
 // src/acp/adapters/antigravity/transcript-watcher.ts
 import { promises as fs2 } from "node:fs";
-import { join as join9 } from "node:path";
+import { join as join10 } from "node:path";
 import { EventEmitter } from "node:events";
-import { homedir as homedir5 } from "node:os";
+import { homedir as homedir6 } from "node:os";
 var TranscriptWatcher = class extends EventEmitter {
-  constructor(conversationId, baseDir = join9(homedir5(), ".gemini/antigravity-cli/brain")) {
+  constructor(conversationId, baseDir = join10(homedir6(), ".gemini/antigravity-cli/brain")) {
     super();
     this.conversationId = conversationId;
     this.baseDir = baseDir;
-    const brainDir = join9(this.baseDir, conversationId, ".system_generated/logs");
-    this.transcriptPath = join9(brainDir, "transcript.jsonl");
-    this.transcriptFullPath = join9(brainDir, "transcript_full.jsonl");
+    const brainDir = join10(this.baseDir, conversationId, ".system_generated/logs");
+    this.transcriptPath = join10(brainDir, "transcript.jsonl");
+    this.transcriptFullPath = join10(brainDir, "transcript_full.jsonl");
   }
   offset = 0;
   lineRemainder = "";
@@ -42105,7 +42297,7 @@ import { Buffer as Buffer7 } from "node:buffer";
 import { realpath as realpath5 } from "node:fs/promises";
 
 // src/acp/adapters/opencode-native-api.ts
-import { randomBytes as randomBytes7 } from "node:crypto";
+import { randomBytes as randomBytes8 } from "node:crypto";
 import { createServer } from "node:net";
 import { realpath as realpath4 } from "node:fs/promises";
 import { execFile as execFile2 } from "node:child_process";
@@ -42140,7 +42332,7 @@ var OpencodeNativeApi = class {
     this.request = request;
     if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(origin) || Number(new URL(origin).port) > 65535) throw unavailable2();
   }
-  password = randomBytes7(32).toString("hex");
+  password = randomBytes8(32).toString("hex");
   shutdown = new AbortController();
   async isArchived(sessionId, cwd2) {
     const session = await this.session("GET", sessionId, cwd2);
@@ -42771,9 +42963,9 @@ function isSessionMutation(method) {
 
 // src/acp/adapters/antigravity/transcript-loader.ts
 import { promises as fs3 } from "node:fs";
-import { isAbsolute as isAbsolute7, join as join10, relative as relative3, resolve as resolve4, sep } from "node:path";
+import { isAbsolute as isAbsolute7, join as join11, relative as relative3, resolve as resolve4, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir as homedir6 } from "node:os";
+import { homedir as homedir7 } from "node:os";
 import { createRequire as createRequire2 } from "node:module";
 var nodeRequire = createRequire2(import.meta.url);
 function cleanUserPrompt(raw) {
@@ -42785,7 +42977,7 @@ function cleanUserPrompt(raw) {
   }
   return raw.trim();
 }
-async function loadTranscriptEvents(conversationId, sessionId, baseDir = join10(homedir6(), ".gemini/antigravity-cli/brain")) {
+async function loadTranscriptEvents(conversationId, sessionId, baseDir = join11(homedir7(), ".gemini/antigravity-cli/brain")) {
   let content = "";
   try {
     const filePath = await transcriptPath(baseDir, conversationId);
@@ -42918,7 +43110,7 @@ async function querySqliteJson(dbPath, sql, params = []) {
     return [];
   }
 }
-async function discoverAntigravityWorkspaces(dbPath = join10(homedir6(), ".gemini/antigravity-cli/conversation_summaries.db"), baseDir = join10(homedir6(), ".gemini/antigravity-cli/brain")) {
+async function discoverAntigravityWorkspaces(dbPath = join11(homedir7(), ".gemini/antigravity-cli/conversation_summaries.db"), baseDir = join11(homedir7(), ".gemini/antigravity-cli/brain")) {
   try {
     await fs3.stat(dbPath);
   } catch {
@@ -42981,7 +43173,7 @@ async function readTranscriptSummary(baseDir, conversationId) {
     return void 0;
   }
 }
-async function discoverAntigravitySessions(workspacePath, limit = 30, baseDir = join10(homedir6(), ".gemini/antigravity-cli/brain"), dbPath = join10(homedir6(), ".gemini/antigravity-cli/conversation_summaries.db")) {
+async function discoverAntigravitySessions(workspacePath, limit = 30, baseDir = join11(homedir7(), ".gemini/antigravity-cli/brain"), dbPath = join11(homedir7(), ".gemini/antigravity-cli/conversation_summaries.db")) {
   const requestedWorkspace = workspacePath.trim() === "" ? void 0 : resolve4(workspacePath);
   try {
     await fs3.stat(dbPath);
@@ -43070,7 +43262,7 @@ async function transcriptPath(baseDir, conversationId) {
   if (!/^[a-zA-Z0-9_-]{1,256}$/.test(conversationId)) return void 0;
   try {
     const root = await fs3.realpath(baseDir);
-    const expected = join10(root, conversationId, ".system_generated", "logs", "transcript.jsonl");
+    const expected = join11(root, conversationId, ".system_generated", "logs", "transcript.jsonl");
     return await fs3.realpath(expected) === expected ? expected : void 0;
   } catch {
     return void 0;
@@ -44583,8 +44775,8 @@ var AcpRemoteGateway = class {
     }
   }
   async listDirectory(path) {
-    const home = homedir7();
-    const target2 = path.trim() === "~" || path.trim() === "" ? home : path.startsWith("~/") ? join11(home, path.slice(2)) : path;
+    const home = homedir8();
+    const target2 = path.trim() === "~" || path.trim() === "" ? home : path.startsWith("~/") ? join12(home, path.slice(2)) : path;
     const canonical = await this.requireExistingDirectory(isAbsolute8(target2) ? target2 : resolve5(target2));
     const names = await readdir5(canonical);
     const entries = [];
@@ -44594,7 +44786,7 @@ var AcpRemoteGateway = class {
         truncated = true;
         break;
       }
-      const child = join11(canonical, name2);
+      const child = join12(canonical, name2);
       try {
         const info = await stat7(child);
         if (!info.isDirectory()) continue;
@@ -44700,24 +44892,24 @@ function buildCrumbs(path, home) {
   return crumbs2;
 }
 function cursorBinaryCandidates(configured) {
-  const userHome = homedir7();
+  const userHome = homedir8();
   if (configured === "agy" || configured === "antigravity") {
     return [
-      join11(userHome, ".local", "bin", "agy"),
+      join12(userHome, ".local", "bin", "agy"),
       "agy"
     ];
   }
   if (configured === "agent" || configured === "cursor") {
     return [
-      join11(userHome, ".local", "bin", "agent"),
+      join12(userHome, ".local", "bin", "agent"),
       "agent"
     ];
   }
   if (configured === "opencode") {
     return [
       // Official installer location (curl -fsSL https://opencode.ai/install | bash).
-      join11(userHome, ".opencode", "bin", "opencode"),
-      join11(userHome, ".local", "bin", "opencode"),
+      join12(userHome, ".opencode", "bin", "opencode"),
+      join12(userHome, ".local", "bin", "opencode"),
       "opencode"
     ];
   }
@@ -44828,6 +45020,7 @@ var HostPluginRuntime = class {
   loopbackPorts;
   identity;
   directServer;
+  pairings;
   credentialStore;
   harnessVersion;
   closed = false;
@@ -44878,6 +45071,7 @@ var HostPluginRuntime = class {
     this.harnessVersion = await this.readHarnessVersion();
     this.credentialStore = new LocalCredentialStore();
     await this.provisionDirectCredentials();
+    this.pairings = new PairingService();
     this.directServer = new HostDirectServer(
       this.config.listen,
       this.identity,
@@ -44887,7 +45081,8 @@ var HostPluginRuntime = class {
       this.logger,
       () => this.hostCapabilities(),
       this.harnessVersion,
-      () => this.liveDirectCredentials?.()
+      () => this.liveDirectCredentials?.(),
+      this.pairings
     );
     if (this.config.hostControl?.enabled !== false) this.directServer.start();
   }
@@ -44921,6 +45116,20 @@ var HostPluginRuntime = class {
   acceptAuthenticatedPeer(channel) {
     this.currentIdentity();
     return this.connections.accept(channel);
+  }
+  /**
+   * QR pairing surface for the Host settings panel: the pairing service plus
+   * the address a phone should dial (the bound listener, not the wildcard bind).
+   */
+  directPairing() {
+    const listen = this.directServer?.listenAddress();
+    if (listen === void 0 || this.pairings === void 0) return void 0;
+    const bound = listen.host === "0.0.0.0" || listen.host === "::" ? preferredLanAddress() : listen.host;
+    return { service: this.pairings, dial: { host: bound ?? "127.0.0.1", port: listen.port } };
+  }
+  /** Account the QR code reuses, from the live settings document. */
+  directAccountName() {
+    return this.liveDirectCredentials?.()?.account;
   }
   hostStatus() {
     const listen = this.directServer?.listenAddress();
@@ -45410,6 +45619,153 @@ function withSignal(pending, signal) {
     if (signal.aborted) onAbort();
     void pending.then(resolve6, reject).finally(() => signal.removeEventListener("abort", onAbort));
   });
+}
+
+// src/pairing-route.ts
+import QRCode from "qrcode";
+var ROUTE_BASE = "/ds-harness-remote";
+function sendJson(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "content-length": Buffer.byteLength(text)
+  });
+  res.end(text);
+}
+async function readBody(req) {
+  const chunks = [];
+  let size2 = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size2 += buffer.byteLength;
+    if (size2 > 8 * 1024) throw new Error("request body too large");
+    chunks.push(buffer);
+  }
+  if (size2 === 0) return {};
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    return parsed;
+  } catch {
+    throw new Error("request body is not JSON");
+  }
+}
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (origin === void 0) return true;
+  const host = req.headers.host;
+  if (host === void 0) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+async function renderQr(text) {
+  return QRCode.toString(text, {
+    type: "svg",
+    margin: 1,
+    width: 260,
+    errorCorrectionLevel: "M",
+    color: { dark: "#000000", light: "#ffffff" }
+  });
+}
+function createPairingRoutes(source) {
+  return [
+    {
+      path: `${ROUTE_BASE}/pairing`,
+      handle: async (req, res) => {
+        if (!sameOrigin(req)) {
+          sendJson(res, 403, { error: "cross-origin request rejected" });
+          return;
+        }
+        const context = source();
+        if (context === void 0) {
+          sendJson(res, 503, { error: "\u76F4\u8FDE\u76D1\u542C\u672A\u542F\u52A8" });
+          return;
+        }
+        if (req.method === "GET") {
+          const offer = context.service.pending();
+          if (offer === void 0) {
+            sendJson(res, 200, { offer: null });
+            return;
+          }
+          const payload = context.service.payload(offer, context.dial);
+          sendJson(res, 200, { offer: { payload, svg: await renderQr(payload), expiresAt: offer.expiresAt } });
+          return;
+        }
+        if (req.method === "DELETE") {
+          context.service.clear();
+          sendJson(res, 200, { offer: null });
+          return;
+        }
+        if (req.method === "POST") {
+          const account = context.account;
+          if (account === void 0 || account.trim() === "") {
+            sendJson(res, 409, { error: "\u8BF7\u5148\u5728\u4E0B\u65B9\u8BBE\u7F6E\u8D26\u53F7\uFF0C\u518D\u751F\u6210\u914D\u5BF9\u4E8C\u7EF4\u7801" });
+            return;
+          }
+          const offer = context.service.mint(account.trim());
+          const payload = context.service.payload(offer, context.dial);
+          sendJson(res, 200, { offer: { payload, svg: await renderQr(payload), expiresAt: offer.expiresAt } });
+          return;
+        }
+        res.setHeader("allow", "GET, POST, DELETE");
+        sendJson(res, 405, { error: "method not allowed" });
+      }
+    },
+    {
+      path: `${ROUTE_BASE}/paired`,
+      handle: async (req, res) => {
+        if (!sameOrigin(req)) {
+          sendJson(res, 403, { error: "cross-origin request rejected" });
+          return;
+        }
+        const context = source();
+        if (context === void 0) {
+          sendJson(res, 503, { error: "\u76F4\u8FDE\u76D1\u542C\u672A\u542F\u52A8" });
+          return;
+        }
+        if (req.method === "GET") {
+          const devices = await context.service.list();
+          sendJson(res, 200, {
+            devices: devices.map((device) => ({
+              id: device.id,
+              name: device.name,
+              account: device.account,
+              createdAt: device.createdAt,
+              lastSeenAt: device.lastSeenAt
+            }))
+          });
+          return;
+        }
+        if (req.method === "POST") {
+          let body;
+          try {
+            body = await readBody(req);
+          } catch (error62) {
+            sendJson(res, 400, { error: error62 instanceof Error ? error62.message : "bad request" });
+            return;
+          }
+          if (body.action === "revoke-all") {
+            const removed = await context.service.revokeAll();
+            sendJson(res, 200, { removed });
+            return;
+          }
+          if (body.action === "revoke" && typeof body.id === "string") {
+            const removed = await context.service.revoke(body.id);
+            sendJson(res, removed ? 200 : 404, { removed });
+            return;
+          }
+          sendJson(res, 400, { error: "unknown action" });
+          return;
+        }
+        res.setHeader("allow", "GET, POST");
+        sendJson(res, 405, { error: "method not allowed" });
+      }
+    }
+  ];
 }
 
 // src/session-format-compat.ts
@@ -46165,8 +46521,29 @@ async function activate(ctx, readConfig, entryId) {
       await runtime.close();
       throw error62;
     }
+    const webServer = ctx.get("webServer", false);
+    const disposers = [];
+    if (webServer?.register !== void 0) {
+      for (const route of createPairingRoutes(() => {
+        const direct = runtime.directPairing();
+        if (direct === void 0) return void 0;
+        return { service: direct.service, dial: direct.dial, account: runtime.directAccountName() };
+      })) {
+        disposers.push(webServer.register({
+          kind: "exact",
+          path: route.path,
+          handler: (req, res) => route.handle(req, res)
+        }));
+      }
+    }
     return async () => {
       closed = true;
+      for (const dispose of disposers.splice(0)) {
+        try {
+          dispose();
+        } catch {
+        }
+      }
       await runtime.close();
     };
   }, "dsh-remote lifecycle");

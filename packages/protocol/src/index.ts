@@ -348,6 +348,13 @@ export interface HelloPayload {
    * in the legacy relay-Server flow.
    */
   password?: string
+  /**
+   * QR pairing key. Minted by the Host and carried inside the pairing QR code,
+   * so it never equals the account password. When present the Host claims it
+   * once (or matches an already-paired device) and both sides derive the Noise
+   * PSK from `pairingKey` instead of `password`.
+   */
+  pairingKey?: string
   protocols: number[]
   capabilities: string[]
   /** Version of the Client/Plugin software reporting in; symmetric to ``HelloAckPayload.serverVersion``. */
@@ -1026,6 +1033,9 @@ export const helloPayloadSchema = z.object({
   accessToken: z.string().min(1).optional(),
   account: z.string().min(1).max(254).optional(),
   password: z.string().min(1).max(4096).optional(),
+  // QR pairing: a one-time-then-per-device key minted by the Host. When present
+  // it replaces the password for both authentication and the Noise PSK.
+  pairingKey: z.string().min(1).max(512).optional(),
   protocols: z.array(z.unknown()).min(1).max(MAX_PROTOCOL_LIST_ENTRIES).pipe(
     z.array(z.number().int().nonnegative().safe()).refine(uniqueNumbers),
   ),

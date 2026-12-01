@@ -196,7 +196,9 @@ export class DirectSecureTransport implements RemoteTransport {
       role: 'initiator',
       localPrivateKey: this.identity.privateKey,
       localPublicKey: this.identity.publicKey,
-      psk: derivePsk(this.credentials.password, this.credentials.account),
+      // Paired devices derive the PSK from the QR pairing key; password
+      // sign-ins keep using the password. The Host mirrors this choice.
+      psk: derivePsk(this.credentials.key ?? this.credentials.password, this.credentials.account),
       prologue: createDirectNoisePrologue(this.credentials.account, info.connectionId),
     })
     this.noise = noise

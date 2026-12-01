@@ -44,6 +44,12 @@ export interface DirectConnectCredentials {
   account: string
   password: string
   /**
+   * QR pairing key. Set by scanning the Host's pairing code; when present it
+   * replaces the password for both the handshake and the Noise PSK, and the
+   * password may be empty.
+   */
+  key?: string
+  /**
    * Dial URL when the Host is reached through a reverse proxy
    * (`wss://domain/path`). Absent for LAN `host:port` Hosts, which keep using
    * the legacy `ws://host:port/ws/v1/connect`.
@@ -53,15 +59,22 @@ export interface DirectConnectCredentials {
 
 function asDirectConnect(value: unknown): DirectConnectCredentials | undefined {
   if (typeof value !== 'object' || value === null) return undefined
-  const { host, port, account, password, url } = value as Record<string, unknown>
+  const { host, port, account, password, url, key } = value as Record<string, unknown>
   if (typeof host !== 'string' || host.trim() === '') return undefined
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return undefined
   if (typeof account !== 'string' || account.trim() === '') return undefined
-  if (typeof password !== 'string' || password === '') return undefined
+  const pairingKey = typeof key === 'string' && key !== '' ? key : undefined
+  // A paired device signs in with its pairing key, so no password is stored.
+  if (pairingKey === undefined && (typeof password !== 'string' || password === '')) return undefined
   // A stored URL is only trusted when it parses and speaks ws(s)/http(s);
   // dropping a malformed one degrades to the LAN form instead of failing.
   const dialUrl = typeof url === 'string' && /^wss?:\/\/[^\s]+$/i.test(url) ? url : undefined
-  return dialUrl === undefined ? { host, port, account, password } : { host, port, account, password, url: dialUrl }
+  const base = { host, port, account, password: typeof password === 'string' ? password : '' }
+  return {
+    ...base,
+    ...(dialUrl === undefined ? {} : { url: dialUrl }),
+    ...(pairingKey === undefined ? {} : { key: pairingKey }),
+  }
 }
 
 /** A Host this device has signed in to, for one-tap switching. */

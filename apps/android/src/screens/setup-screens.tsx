@@ -11,6 +11,8 @@ import { useAppStore } from '../state/store'
 import { useBrowseMemory, browsePreference } from '../services/browse-memory'
 import { foregroundService } from '../services/foreground-service'
 import { loadDirectConnect, loadServers, removeServer, type SavedServer } from '../services/storage'
+import { QrPairingModal } from './qr-pairing-modal'
+import type { PairingPayload } from '../lib/pairing'
 import { parseDirectTarget } from '../lib/server-url'
 import { SOURCE_CODE_URL } from '../lib/links'
 import { BlurHeaderFrame, Button, Field, GroupCard, GroupRow, IconButton, KeyValue, Screen, SectionTitle, TopBar } from '../ui/components'
@@ -80,6 +82,22 @@ export function ServerSetupScreen({ onComplete, onBack, onMore, serverExpanded, 
     if (await connectDirectHost({ ...parsed, account: account.trim(), password })) onComplete()
   }
 
+  // QR pairing: the scanned key replaces the password for both the handshake
+  // and the Noise PSK, so nothing is typed on the phone.
+  const [scanOpen, setScanOpen] = useState(false)
+  const pairWith = async (payload: PairingPayload) => {
+    setScanOpen(false)
+    const ok = await connectDirectHost({
+      host: payload.host,
+      port: payload.port,
+      account: payload.account,
+      password: '',
+      key: payload.key,
+      ...(payload.url === undefined ? {} : { url: payload.url }),
+    })
+    if (ok) onComplete()
+  }
+
   return (
     <View style={styles.flex}>
       <BlurHeaderFrame header={<TopBar title="DSH Remote" onBack={onBack} action={<IconButton label={zhCN.settings.more} icon={MoreVertical} onPress={onMore} />} />}>
@@ -119,9 +137,20 @@ export function ServerSetupScreen({ onComplete, onBack, onMore, serverExpanded, 
                   <Text style={styles.preferenceError} accessibilityRole="alert">{connectionError}</Text>
                 )}
                 <Button label={zhCN.setup.title} onPress={() => void submit()} loading={connecting} disabled={!canSubmit || connecting} />
+                <Button
+                  label={zhCN.setup.scanPairing}
+                  variant="secondary"
+                  onPress={() => setScanOpen(true)}
+                  disabled={connecting}
+                />
               </View>
           </KeyboardAvoidingView>
         </Screen>
+        <QrPairingModal
+          visible={scanOpen}
+          onClose={() => setScanOpen(false)}
+          onScanned={payload => void pairWith(payload)}
+        />
       </BlurHeaderFrame>
     </View>
   )

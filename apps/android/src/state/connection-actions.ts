@@ -77,7 +77,11 @@ export function createConnectionActions({ get, set, runtime }: SessionAccess): P
           directSpec.url === undefined
             ? { host: directSpec.host, port: directSpec.port }
             : { host: directSpec.host, port: directSpec.port, url: directSpec.url },
-          { account: directSpec.account, password: directSpec.password },
+          {
+            account: directSpec.account,
+            password: directSpec.password,
+            ...(directSpec.key === undefined ? {} : { key: directSpec.key }),
+          },
           identity,
           frame => runtime.enqueueMuxFrame(generation, frame),
           {

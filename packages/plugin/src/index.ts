@@ -24,6 +24,7 @@ import { subprocessTerminalSpawner, type HostSubprocessLike } from './codex-work
 import { TypertGatewaySwitch } from './typert-gateway-switch.js'
 import type { FileViewerHostServiceLike } from './file-viewer-bridge.js'
 import { createPluginRouteDispatcher, type PluginRouteConnectionLike } from './plugin-route-dispatcher.js'
+import { createPairingRoutes } from './pairing-route.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -85,6 +86,8 @@ interface LoaderLike {
 
 interface DshWebServerPortLike {
   port?: number
+  /** Present on the shipped Web shell; absent on a carrier without HTTP routes. */
+  register?(route: { kind: 'exact'; path: string; handler: (req: unknown, res: unknown) => void | Promise<void> }): () => void
 }
 
 export function apply(ctx: Context, entry: EntryConfig | ConfigShape | undefined = undefined): void {
@@ -204,8 +207,28 @@ async function activate(
       await runtime.close()
       throw error
     }
+    // QR pairing endpoints for the Remote settings panel. Registered on the
+    // Host web shell only; a dsh-TUI Host has no webServer and skips them.
+    const webServer = ctx.get('webServer', false) as DshWebServerPortLike | undefined
+    const disposers: Array<() => void> = []
+    if (webServer?.register !== undefined) {
+      for (const route of createPairingRoutes(() => {
+        const direct = runtime.directPairing()
+        if (direct === undefined) return undefined
+        return { service: direct.service, dial: direct.dial, account: runtime.directAccountName() }
+      })) {
+        disposers.push(webServer.register({
+          kind: 'exact',
+          path: route.path,
+          handler: (req, res) => route.handle(req as never, res as never),
+        }))
+      }
+    }
     return async () => {
       closed = true
+      for (const dispose of disposers.splice(0)) {
+        try { dispose() } catch { /* the shell may already be gone */ }
+      }
       await runtime.close()
     }
   }, 'dsh-remote lifecycle')

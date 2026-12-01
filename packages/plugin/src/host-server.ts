@@ -29,6 +29,7 @@ import type { HostIdentity, IdentityStore } from './identity-store.js'
 import type { SafeLogger } from './logging.js'
 import type { AuthenticatedPeerChannel } from './types.js'
 import { LocalCredentialStore } from './local-credentials.js'
+import type { PairingService } from './pairing.js'
 import { PLUGIN_VERSION } from './version.js'
 
 const MAX_CONTROL_FRAME_BYTES = 65536
@@ -77,6 +78,7 @@ export class HostDirectServer {
     private readonly hostCapabilities: () => readonly string[] = () => [],
     private readonly harnessVersion?: string,
     private readonly liveCredentials?: () => DirectCredentials | undefined,
+    private readonly pairing?: PairingService,
   ) {}
 
   /** The address clients should connect to. Known only after `start()`. */
@@ -154,22 +156,46 @@ export class HostDirectServer {
     const p = requireObject(payload)
     const account = typeof p.account === 'string' ? p.account : ''
     const password = typeof p.password === 'string' ? p.password : ''
+    const pairingKey = typeof p.pairingKey === 'string' ? p.pairingKey : ''
     const clientDeviceId = typeof p.deviceId === 'string' ? p.deviceId : ''
-    if (account.length === 0 || password.length === 0 || clientDeviceId.length === 0) {
-      this.sendError(ws, 'AUTH_REQUIRED', 'account, password and deviceId are required')
-      throw new ControlError('AUTH_REQUIRED', 'Missing account, password or deviceId.')
+    if (clientDeviceId.length === 0) {
+      this.sendError(ws, 'AUTH_REQUIRED', 'deviceId is required')
+      throw new ControlError('AUTH_REQUIRED', 'Missing deviceId.')
     }
-    let verified = await this.credentials.verify(account, password)
-    if (verified === undefined) {
-      const live = this.liveCredentials?.()
-      if (live !== undefined && live.account === account && live.password === password) verified = account
-    }
-    if (verified === undefined) {
-      this.sendError(ws, 'AUTH_INVALID', 'invalid account or password')
-      throw new ControlError('AUTH_INVALID', 'Invalid account or password.')
+    let verified: string | undefined
+    let secret: string
+    if (pairingKey !== '') {
+      // QR pairing: the key is claimed once, then acts as a per-device
+      // credential. It never equals the account password, so a scanned or
+      // photographed QR code does not disclose the password.
+      const paired = await this.pairing?.authenticate(pairingKey)
+      if (paired === undefined) {
+        this.sendError(ws, 'AUTH_INVALID', 'invalid or expired pairing key')
+        throw new ControlError('AUTH_INVALID', 'Invalid or expired pairing key.')
+      }
+      verified = paired.account
+      secret = pairingKey
+    } else {
+      if (account.length === 0 || password.length === 0) {
+        this.sendError(ws, 'AUTH_REQUIRED', 'account, password and deviceId are required')
+        throw new ControlError('AUTH_REQUIRED', 'Missing account, password or deviceId.')
+      }
+      let matched = await this.credentials.verify(account, password)
+      if (matched === undefined) {
+        const live = this.liveCredentials?.()
+        if (live !== undefined && live.account === account && live.password === password) matched = account
+      }
+      if (matched === undefined) {
+        this.sendError(ws, 'AUTH_INVALID', 'invalid account or password')
+        throw new ControlError('AUTH_INVALID', 'Invalid account or password.')
+      }
+      verified = matched
+      secret = password
     }
     const connectionId = `direct-${randomId()}`
-    const psk = derivePsk(password, account)
+    // Both sides derive the PSK from the same secret: the password for a
+    // credential sign-in, the pairing key for a pairing sign-in.
+    const psk = derivePsk(secret, verified)
     const tunnel: DirectTunnel = { connectionId, account: verified, clientDeviceId, psk }
     this.tunnels.set(ws, tunnel)
     const ack: HelloAckPayload = {

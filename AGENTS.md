@@ -1,5 +1,36 @@
 # Repository Guide for Agents
 
+## QR pairing for direct-connect (2026-12-02)
+
+直连版新增扫码配对：手机扫一次二维码即可连接，不需要手输账号密码。
+
+二维码里**不放密码**。Host 的 `PairingService`（`packages/plugin/src/pairing.ts`）生成
+32 字节随机配对密钥，默认 TTL 10 分钟、只能被领取一次，且同一时间只有一个 offer 有效
+（重新生成立刻作废旧码）。领取成功后密钥转成「按设备凭据」，只把 SHA-256 存进
+`~/.dsh/remote/direct/paired.json`（0600，目录 0700），因此手机重启后不用重新扫码，
+运维也能按设备单独吊销；`paired.json` 解析失败时报错而不是当作空表。
+
+`hello` 帧新增可选 `pairingKey`（`packages/protocol`）。配对分支与密码分支互斥、不互相
+回退：`derivePsk(pairingKey, account)` 对 `derivePsk(password, account)`，两边算出同一套
+Noise XXpsk3 会话，隧道与业务层完全复用。配对请求不带 password 字段。
+
+Web 面板（`client.js`，根与 `packages/plugin` 两份必须一致）新增「手机扫码配对」卡片：
+生成/重新生成/作废、TTL 倒计时、已配对设备列表与逐个「解除」。二维码由 Host 用 `qrcode`
+渲染成 SVG 返回，浏览器半部不引入新依赖、不需要构建步骤。端点
+`/ds-harness-remote/pairing`、`/ds-harness-remote/paired` 注册在 `webServer` 上，随插件
+生命周期释放；带不匹配 `Origin` 的请求 403，未配置账号时生成返回 409；无 `webServer`
+的 dsh-TUI Host 跳过注册。反向代理挂在前缀下时，面板回退到文档相对路径。
+
+Android 登录页新增「扫码配对」（`expo-camera`，`apps/android/src/screens/qr-pairing-modal.tsx`）。
+扫码结果是不可信输入，`src/lib/pairing.ts` 逐字段校验，`url` 出现但非法就整条拒绝（不静默
+退回 `host:port`，否则会拨到二维码没承诺的地址）。配对凭据写进既有 SecureStore 记录，
+有 key 时允许密码为空。
+
+本轮验证：plugin 53 文件 / 350 测试（新增 pairing、pairing-route、真实 socket 配对握手）、
+Android 45 文件 / 417 测试（新增 payload 解析）、两侧 `tsc --noEmit` 0 错误、
+`pnpm --filter ds-harness-remote build` 与 `apps/android check` 通过。未验证真机扫一扫的
+相机体验、部署后 web shell 与端点的联调、反代前缀下的回退路径。
+
 ## werift 0.26.0 upgrade (2026-11-03, Issue #259)
 
 按 #259 清单把 werift 从 0.24.4 升到 0.26.0（plugin 与 apps/vscode 同步升级，消除 hoisted
